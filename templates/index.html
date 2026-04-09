@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🖱 Mouse Movement Visualizer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+  <style>
+    /* ── Reset & Base ───────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #070b14;
+      --surface:   rgba(255,255,255,0.04);
+      --border:    rgba(255,255,255,0.08);
+      --text:      #e2e8f0;
+      --muted:     #64748b;
+      --accent:    #6366f1;
+      --accent2:   #06b6d4;
+      --success:   #10b981;
+      --warning:   #f59e0b;
+      --danger:    #ef4444;
+      --glow:      rgba(99,102,241,0.35);
+    }
+
+    html, body {
+      height: 100%;
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+    }
+
+    /* ── Layout ─────────────────────────────────────────────────── */
+    #app {
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* ── Sidebar ─────────────────────────────────────────────────── */
+    #sidebar {
+      width: 280px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 16px;
+      background: rgba(7,11,20,0.9);
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+      z-index: 10;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .logo-icon {
+      font-size: 24px;
+      filter: drop-shadow(0 0 8px var(--accent));
+    }
+    .logo h1 {
+      font-size: 15px;
+      font-weight: 700;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .logo p { font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+    /* Status pill */
+    #status-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 500;
+      transition: all 0.3s;
+    }
+    #status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      transition: background 0.3s;
+      flex-shrink: 0;
+    }
+    #status-pill.connected #status-dot { background: var(--success); box-shadow: 0 0 6px var(--success); animation: pulse-dot 1.5s infinite; }
+    @keyframes pulse-dot {
+      0%,100%{ opacity:1; } 50%{ opacity:0.4; }
+    }
+
+    /* Stat cards */
+    .section-title {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .stat-card:hover {
+      border-color: rgba(99,102,241,0.3);
+      box-shadow: 0 0 12px rgba(99,102,241,0.1);
+    }
+    .stat-label { font-size: 10px; color: var(--muted); margin-bottom: 4px; }
+    .stat-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text);
+      transition: color 0.15s;
+    }
+    .stat-unit { font-size: 10px; color: var(--muted); margin-left: 2px; }
+
+    .stat-card.wide { grid-column: span 2; }
+    .stat-card.accent .stat-value { color: var(--accent); }
+    .stat-card.cyan   .stat-value { color: var(--accent2); }
+    .stat-card.green  .stat-value { color: var(--success); }
+    .stat-card.orange .stat-value { color: var(--warning); }
+
+    /* Speed bar */
+    #speed-bar-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .speed-bar-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    #speed-bar-track {
+      height: 6px;
+      border-radius: 3px;
+      background: rgba(255,255,255,0.06);
+      overflow: hidden;
+    }
+    #speed-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 3px;
+      background: linear-gradient(90deg, var(--success), var(--warning), var(--danger));
+      transition: width 0.1s;
+    }
+
+    /* Controls */
+    .controls { display: flex; flex-direction: column; gap: 8px; }
+    .btn {
+      padding: 9px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: 'Inter', sans-serif;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.15); }
+    .btn.active { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 0 16px var(--glow); }
+    .btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+
+    /* Mode toggle */
+    .mode-group { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    .mode-btn {
+      padding: 8px 4px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+      text-align: center;
+    }
+    .mode-btn:hover { color: var(--text); border-color: rgba(255,255,255,0.15); }
+    .mode-btn.active { background: rgba(99,102,241,0.2); border-color: var(--accent); color: var(--accent); }
+
+    /* ── Canvas Area ─────────────────────────────────────────────── */
+    #canvas-wrap {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    canvas {
+      position: absolute;
+      top: 0; left: 0;
+    }
+    #canvas-bg   { z-index: 1; }
+    #canvas-heat { z-index: 2; opacity: 0.65; }
+    #canvas-trail{ z-index: 3; }
+    #canvas-ui   { z-index: 4; }
+
+    /* Cursor dot */
+    #cursor-dot {
+      position: absolute;
+      width: 14px; height: 14px;
+      border: 2px solid #fff;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 10;
+      transition: width 0.1s, height 0.1s, opacity 0.2s;
+      mix-blend-mode: difference;
+    }
+    #cursor-dot.clicking {
+      width: 24px; height: 24px;
+      background: rgba(255,255,255,0.15);
+    }
+
+    /* Corner label */
+    #corner-label {
+      position: absolute;
+      bottom: 14px;
+      right: 16px;
+      font-size: 11px;
+      color: var(--muted);
+      font-family: 'JetBrains Mono', monospace;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    /* Toast */
+    #toast {
+      position: absolute;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(60px);
+      background: rgba(99,102,241,0.9);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px 18px;
+      border-radius: 20px;
+      transition: transform 0.3s cubic-bezier(.34,1.56,.64,1);
+      z-index: 100;
+      pointer-events: none;
+    }
+    #toast.show { transform: translateX(-50%) translateY(0); }
+
+    /* Grid overlay */
+    #canvas-bg { opacity: 0.4; }
+
+    /* Scrollbar */
+    #sidebar::-webkit-scrollbar { width: 4px; }
+    #sidebar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── Sidebar ───────────────────────────────────────────────── -->
+  <aside id="sidebar">
+
+    <div class="logo">
+      <span class="logo-icon">🖱</span>
+      <div>
+        <h1>MouseViz</h1>
+        <p>Real-time tracker</p>
+      </div>
+    </div>
+
+    <div id="status-pill">
+      <div id="status-dot"></div>
+      <span id="status-text">Connecting…</span>
+    </div>
+
+    <div class="section-title">Live Position</div>
+    <div class="stats-grid">
+      <div class="stat-card accent">
+        <div class="stat-label">X</div>
+        <div class="stat-value" id="stat-x">—</div>
+      </div>
+      <div class="stat-card accent">
+        <div class="stat-label">Y</div>
+        <div class="stat-value" id="stat-y">—</div>
+      </div>
+    </div>
+
+    <div class="section-title">Motion</div>
+    <div id="speed-bar-wrap">
+      <div class="speed-bar-label">
+        <span>Speed</span>
+        <span id="speed-val">0 px/s</span>
+      </div>
+      <div id="speed-bar-track"><div id="speed-bar-fill"></div></div>
+    </div>
+    <div class="stats-grid">
+      <div class="stat-card cyan wide">
+        <div class="stat-label">Total Distance</div>
+        <div class="stat-value" id="stat-dist">0<span class="stat-unit">px</span></div>
+      </div>
+    </div>
+
+    <div class="section-title">Events</div>
+    <div class="stats-grid">
+      <div class="stat-card green">
+        <div class="stat-label">Clicks</div>
+        <div class="stat-value" id="stat-clicks">0</div>
+      </div>
+      <div class="stat-card orange">
+        <div class="stat-label">Scrolls</div>
+        <div class="stat-value" id="stat-scrolls">0</div>
+      </div>
+      <div class="stat-card wide">
+        <div class="stat-label">Points Recorded</div>
+        <div class="stat-value" id="stat-pts">0</div>
+      </div>
+    </div>
+
+    <div class="section-title">Visualization</div>
+    <div class="mode-group">
+      <div class="mode-btn active" id="mode-trail" onclick="setMode('trail')">🌊 Trail</div>
+      <div class="mode-btn" id="mode-heat" onclick="setMode('heat')">🔥 Heat</div>
+      <div class="mode-btn" id="mode-both" onclick="setMode('both')">✨ Both</div>
+    </div>
+
+    <div class="section-title">Options</div>
+    <div class="controls">
+      <button class="btn" id="btn-fade" onclick="toggleFade()">🌫 Fade: ON</button>
+      <button class="btn" id="btn-paused" onclick="togglePause()">⏸ Pause</button>
+      <button class="btn danger" onclick="clearAll()">🗑 Clear Canvas</button>
+    </div>
+
+  </aside>
+
+  <!-- ── Canvas Area ───────────────────────────────────────────── -->
+  <div id="canvas-wrap">
+    <canvas id="canvas-bg"></canvas>
+    <canvas id="canvas-heat"></canvas>
+    <canvas id="canvas-trail"></canvas>
+    <canvas id="canvas-ui"></canvas>
+    <div id="cursor-dot"></div>
+    <div id="corner-label" id="corner">Move your mouse over this window</div>
+    <div id="toast">Canvas cleared!</div>
+  </div>
+
+</div>
+
+<script>
+// ── Canvas Setup ──────────────────────────────────────────────────────────────
+const wrap      = document.getElementById('canvas-wrap');
+const cBg       = document.getElementById('canvas-bg');
+const cHeat     = document.getElementById('canvas-heat');
+const cTrail    = document.getElementById('canvas-trail');
+const cUi       = document.getElementById('canvas-ui');
+const ctxBg     = cBg.getContext('2d');
+const ctxHeat   = cHeat.getContext('2d');
+const ctxTrail  = cTrail.getContext('2d');
+const ctxUi     = cUi.getContext('2d');
+const cursorDot = document.getElementById('cursor-dot');
+
+let W = 0, H = 0;
+
+function resize() {
+  W = wrap.clientWidth;
+  H = wrap.clientHeight;
+  [cBg, cHeat, cTrail, cUi].forEach(c => { c.width = W; c.height = H; });
+  drawGrid();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let mode      = 'trail';   // 'trail' | 'heat' | 'both'
+let fadeOn    = true;
+let paused    = false;
+let pointCount = 0;
+let prevPos   = null;
+let clickRipples = [];
+
+// Heatmap accumulator (low-res grid)
+const HEAT_RES = 24;
+let heatGrid = null;
+let heatW = 0, heatH = 0;
+
+function initHeatGrid() {
+  heatW = Math.ceil(W / HEAT_RES);
+  heatH = Math.ceil(H / HEAT_RES);
+  heatGrid = new Float32Array(heatW * heatH);
+}
+initHeatGrid();
+
+// ── Grid Background ───────────────────────────────────────────────────────────
+function drawGrid() {
+  ctxBg.clearRect(0, 0, W, H);
+  const step = 40;
+  ctxBg.strokeStyle = 'rgba(255,255,255,0.035)';
+  ctxBg.lineWidth = 1;
+  for (let x = 0; x <= W; x += step) { ctxBg.beginPath(); ctxBg.moveTo(x,0); ctxBg.lineTo(x,H); ctxBg.stroke(); }
+  for (let y = 0; y <= H; y += step) { ctxBg.beginPath(); ctxBg.moveTo(0,y); ctxBg.lineTo(W,y); ctxBg.stroke(); }
+  // center cross
+  ctxBg.strokeStyle = 'rgba(99,102,241,0.12)';
+  ctxBg.lineWidth = 1;
+  ctxBg.beginPath(); ctxBg.moveTo(W/2,0); ctxBg.lineTo(W/2,H); ctxBg.stroke();
+  ctxBg.beginPath(); ctxBg.moveTo(0,H/2); ctxBg.lineTo(W,H/2); ctxBg.stroke();
+}
+
+// ── Speed → Color ─────────────────────────────────────────────────────────────
+function speedColor(speed, alpha=1) {
+  // 0 → cyan, mid → indigo, fast → magenta/red
+  const t = Math.min(speed / 1200, 1);
+  if (t < 0.5) {
+    const u = t * 2;
+    const r = Math.round(6   + u*(99-6));
+    const g = Math.round(182 + u*(102-182));
+    const b = Math.round(212 + u*(241-212));
+    return `rgba(${r},${g},${b},${alpha})`;
+  } else {
+    const u = (t - 0.5) * 2;
+    const r = Math.round(99  + u*(239-99));
+    const g = Math.round(102 + u*(68-102));
+    const b = Math.round(241 + u*(68-241));
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+}
+
+// ── Trail Drawing ─────────────────────────────────────────────────────────────
+function drawTrailSegment(px, py, x, y, speed) {
+  if (px === undefined) return;
+  const col = speedColor(speed);
+  const width = Math.max(1.5, Math.min(5, 1.5 + speed / 300));
+  ctxTrail.beginPath();
+  ctxTrail.moveTo(px, py);
+  ctxTrail.lineTo(x, y);
+  ctxTrail.strokeStyle = col;
+  ctxTrail.lineWidth = width;
+  ctxTrail.lineCap = 'round';
+  ctxTrail.lineJoin = 'round';
+
+  // glow pass
+  ctxTrail.shadowBlur = 10;
+  ctxTrail.shadowColor = col;
+  ctxTrail.stroke();
+  ctxTrail.shadowBlur = 0;
+}
+
+// ── Heatmap ───────────────────────────────────────────────────────────────────
+function addHeat(x, y) {
+  const gx = Math.floor(x / HEAT_RES);
+  const gy = Math.floor(y / HEAT_RES);
+  if (gx < 0 || gy < 0 || gx >= heatW || gy >= heatH) return;
+  const radius = 3;
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const nx = gx + dx, ny = gy + dy;
+      if (nx < 0 || ny < 0 || nx >= heatW || ny >= heatH) continue;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+      const weight = Math.max(0, 1 - dist / (radius+1));
+      heatGrid[ny * heatW + nx] += weight;
+    }
+  }
+}
+
+function renderHeatmap() {
+  ctxHeat.clearRect(0, 0, W, H);
+  // find max
+  let maxVal = 0;
+  for (let i = 0; i < heatGrid.length; i++) if (heatGrid[i] > maxVal) maxVal = heatGrid[i];
+  if (maxVal === 0) return;
+
+  const imageData = ctxHeat.createImageData(W, H);
+  const data = imageData.data;
+  for (let gy = 0; gy < heatH; gy++) {
+    for (let gx = 0; gx < heatW; gx++) {
+      const t = Math.min(heatGrid[gy * heatW + gx] / maxVal, 1);
+      if (t < 0.01) continue;
+      // color ramp: blue→cyan→green→yellow→red
+      let r, g, b;
+      if (t < 0.25)     { const u=t/0.25;         r=0;   g=Math.round(u*255);   b=255; }
+      else if (t < 0.5) { const u=(t-0.25)/0.25;  r=0;   g=255;                 b=Math.round((1-u)*255); }
+      else if (t < 0.75){ const u=(t-0.5)/0.25;   r=Math.round(u*255); g=255;   b=0; }
+      else              { const u=(t-0.75)/0.25;  r=255; g=Math.round((1-u)*255); b=0; }
+
+      const px0 = gx * HEAT_RES, py0 = gy * HEAT_RES;
+      const px1 = Math.min(px0 + HEAT_RES, W), py1 = Math.min(py0 + HEAT_RES, H);
+      const alpha = Math.round(t * 200);
+      for (let py = py0; py < py1; py++) {
+        for (let px = px0; px < px1; px++) {
+          const idx = (py * W + px) * 4;
+          // blend with existing
+          const ea = data[idx+3] / 255;
+          const ta = alpha / 255;
+          const oa = ta + ea * (1 - ta);
+          if (oa > 0) {
+            data[idx]   = Math.round((r * ta + data[idx]   * ea * (1-ta)) / oa);
+            data[idx+1] = Math.round((g * ta + data[idx+1] * ea * (1-ta)) / oa);
+            data[idx+2] = Math.round((b * ta + data[idx+2] * ea * (1-ta)) / oa);
+            data[idx+3] = Math.round(oa * 255);
+          }
+        }
+      }
+    }
+  }
+  ctxHeat.putImageData(imageData, 0, 0);
+}
+
+// ── UI Canvas (click ripples, labels) ────────────────────────────────────────
+function drawUi() {
+  ctxUi.clearRect(0, 0, W, H);
+  const now = performance.now();
+  clickRipples = clickRipples.filter(r => (now - r.t) < 800);
+  for (const r of clickRipples) {
+    const age = (now - r.t) / 800;
+    const radius = age * 50;
+    const alpha = 1 - age;
+    ctxUi.beginPath();
+    ctxUi.arc(r.x, r.y, radius, 0, Math.PI * 2);
+    ctxUi.strokeStyle = `rgba(99,102,241,${alpha * 0.8})`;
+    ctxUi.lineWidth = 2;
+    ctxUi.stroke();
+    // inner dot
+    ctxUi.beginPath();
+    ctxUi.arc(r.x, r.y, Math.max(0, radius - 30), 0, Math.PI * 2);
+    ctxUi.strokeStyle = `rgba(255,255,255,${alpha * 0.4})`;
+    ctxUi.lineWidth = 1;
+    ctxUi.stroke();
+  }
+  if (clickRipples.length > 0) requestAnimationFrame(drawUi);
+}
+
+// ── Fade Effect ───────────────────────────────────────────────────────────────
+let fadeTick = 0;
+function fadeTick_fn() {
+  if (fadeOn) {
+    ctxTrail.fillStyle = 'rgba(7,11,20,0.035)';
+    ctxTrail.fillRect(0, 0, W, H);
+  }
+  fadeTick++;
+  // redraw heatmap every 15 frames
+  if (fadeTick % 15 === 0 && (mode === 'heat' || mode === 'both')) {
+    renderHeatmap();
+  }
+  requestAnimationFrame(fadeTick_fn);
+}
+requestAnimationFrame(fadeTick_fn);
+
+// ── Socket.IO ─────────────────────────────────────────────────────────────────
+const socket = io();
+const statusPill = document.getElementById('status-pill');
+const statusText = document.getElementById('status-text');
+
+// Screen resolution received from Python (needed to scale coords to canvas)
+let screenW = 1920, screenH = 1080;
+
+// Convert absolute screen coords → canvas coords proportionally
+function toCanvas(sx, sy) {
+  return {
+    x: (sx / screenW) * W,
+    y: (sy / screenH) * H,
+  };
+}
+
+socket.on('screen_info', (d) => {
+  screenW = d.w;
+  screenH = d.h;
+  document.getElementById('corner-label').textContent =
+    `Screen: ${screenW}×${screenH}`;
+  console.log(`[screen_info] ${screenW}×${screenH}`);
+});
+
+socket.on('connect', () => {
+  statusPill.classList.add('connected');
+  statusText.textContent = 'Connected';
+});
+socket.on('disconnect', () => {
+  statusPill.classList.remove('connected');
+  statusText.textContent = 'Disconnected';
+  prevPos = null;
+});
+
+socket.on('mouse_move', (d) => {
+  if (paused) return;
+  pointCount++;
+
+  // Update sidebar stats
+  document.getElementById('stat-x').textContent = d.x;
+  document.getElementById('stat-y').textContent = d.y;
+  document.getElementById('stat-dist').innerHTML =
+    `${Math.round(d.distance).toLocaleString()}<span class="stat-unit">px</span>`;
+  document.getElementById('stat-pts').textContent = pointCount.toLocaleString();
+  document.getElementById('speed-val').textContent = `${Math.round(d.speed)} px/s`;
+  const barPct = Math.min((d.speed / 1200) * 100, 100);
+  document.getElementById('speed-bar-fill').style.width = barPct + '%';
+
+  // ── Map absolute screen coords → canvas coords (THE FIX) ──
+  const pos  = toCanvas(d.x,  d.y);
+  const posP = prevPos ? prevPos : toCanvas(d.px, d.py);
+
+  // Move cursor dot to scaled canvas position
+  cursorDot.style.left = pos.x + 'px';
+  cursorDot.style.top  = pos.y + 'px';
+
+  if (mode === 'trail' || mode === 'both') {
+    drawTrailSegment(posP.x, posP.y, pos.x, pos.y, d.speed);
+  }
+  if (mode === 'heat' || mode === 'both') {
+    addHeat(pos.x, pos.y);
+  }
+  prevPos = pos;
+});
+
+socket.on('mouse_click', (d) => {
+  document.getElementById('stat-clicks').textContent = d.clicks;
+  cursorDot.classList.add('clicking');
+  setTimeout(() => cursorDot.classList.remove('clicking'), 200);
+
+  const pos = toCanvas(d.x, d.y);
+  clickRipples.push({ x: pos.x, y: pos.y, t: performance.now() });
+  drawUi();
+});
+
+socket.on('mouse_scroll', (d) => {
+  document.getElementById('stat-scrolls').textContent = d.scrolls;
+});
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+function setMode(m) {
+  mode = m;
+  ['trail','heat','both'].forEach(id => {
+    document.getElementById('mode-'+id).classList.toggle('active', id === m);
+  });
+  cHeat.style.display = (m === 'trail') ? 'none' : 'block';
+  cTrail.style.display = (m === 'heat') ? 'none' : 'block';
+}
+
+function toggleFade() {
+  fadeOn = !fadeOn;
+  const btn = document.getElementById('btn-fade');
+  btn.textContent = `🌫 Fade: ${fadeOn ? 'ON' : 'OFF'}`;
+  btn.classList.toggle('active', fadeOn);
+}
+
+function togglePause() {
+  paused = !paused;
+  const btn = document.getElementById('btn-paused');
+  btn.textContent = paused ? '▶ Resume' : '⏸ Pause';
+  btn.classList.toggle('active', paused);
+}
+
+function clearAll() {
+  ctxTrail.clearRect(0, 0, W, H);
+  ctxHeat.clearRect(0, 0, W, H);
+  initHeatGrid();
+  pointCount = 0;
+  prevPos = null;
+  document.getElementById('stat-pts').textContent = '0';
+  showToast('Canvas cleared!');
+}
+
+// ── Toast ──────────────────────────────────────────────────────────────────────
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2000);
+}
+</script>
+</body>
+</html>
